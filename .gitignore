@@ -1,0 +1,39 @@
+node_modules
+.env*
+!.env.example
+.eve
+.output
+.turbo
+.vercel
+.nitro
+dist
+*.log
+*.tsbuildinfo
+
+# what people make in the side apps: workbooks, documents, drawing comparisons
+apps/*/data
+
+# keys and certificates of any kind, such as the mkcert files nginx serves https with (README, "HTTPS")
+*.pem
+*.key
+*.crt
+*.p12
+
+# editors and AI coding tools: personal, not part of the project
+.vscode/
+.idea/
+.claude/
+CLAUDE.md
+AGENTS.md
+.cursor*
+.aider*
+.windsurf*
+.clinerules
+.roo*
+.github/copilot*
+
+# recordings, notes and stray files made on one machine
+*.mp4
+*.mov
+audit.md
+NUL

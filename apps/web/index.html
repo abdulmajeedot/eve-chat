@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <title>Eve Chat</title>
+    <script>
+      // before first paint, so the page never flashes another theme (kept in step with lib/theme.ts)
+      try {
+        var t = localStorage.getItem("theme");
+        var p = localStorage.getItem("palette");
+      } catch (e) {}
+      if (t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches))
+        document.documentElement.classList.add("dark");
+      if (p !== "t3-code") document.documentElement.dataset.themeId = p || "ocean";
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

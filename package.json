@@ -1,0 +1,15 @@
+{
+  "name": "eve-chat",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "turbo run dev --filter=@eve-chat/web --filter=@eve-chat/workbook --filter=@eve-chat/documents --filter=@eve-chat/drawings",
+    "start": "turbo run start --filter=@eve-chat/web --filter=@eve-chat/workbook --filter=@eve-chat/documents --filter=@eve-chat/drawings",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "node --test \"tests/unit/*.test.ts\"",
+    "nginx": "podman build -t localhost/eve-chat-nginx nginx && podman rm -f eve-chat-nginx && podman run -d --name eve-chat-nginx --restart=always -p 0.0.0.0:80:80 -p 0.0.0.0:443:443 localhost/eve-chat-nginx"
+  },
+  "devDependencies": { "turbo": "^2.11.14" }
+}

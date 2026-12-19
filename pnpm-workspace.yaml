@@ -1,0 +1,19 @@
+packages:
+  - "apps/*"
+# a new release waits a day before it can be installed, except these, taken on purpose
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - eve@1.14.0
+  - vite@8.4.4
+
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"
+
+allowBuilds:
+  protobufjs: false
+
+# pptxgenjs lists these two but doesn't use them, and image-size has known holes
+overrides:
+  "pptxgenjs>image-size": "-"
+  "pptxgenjs>https": "-"

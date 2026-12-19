@@ -1,0 +1,15 @@
+{
+  "name": "@eve-chat/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "typescript": "7.0.2",
+    "vite": "^8.4.4"
+  }
+}

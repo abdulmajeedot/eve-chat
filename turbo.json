@@ -1,0 +1,10 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalPassThroughEnv": ["LLM_GATEWAY_*", "EVE_*", "PORT"],
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".output/**"] },
+    "typecheck": {},
+    "dev": { "cache": false, "persistent": true, "dependsOn": ["@eve-chat/extension#build"] },
+    "start": { "cache": false, "persistent": true, "dependsOn": ["@eve-chat/extension#build"] }
+  }
+}

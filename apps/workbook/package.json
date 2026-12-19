@@ -1,0 +1,41 @@
+{
+  "name": "@eve-chat/workbook",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tools": "./shared/tools.ts",
+    "./hosts": "./shared/hosts.ts",
+    "./polyfill": "./shared/polyfill.ts",
+    "./account": "./shared/account.ts",
+    "./guard": "./shared/guard.ts",
+    "./compact": "./shared/compact.ts",
+    "./server": "./server/index.ts",
+    "./page": "./shared/page.ts",
+    "./shell": "./shared/shell.tsx"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "start": "vite build && vite preview",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@ironcalc/nodejs": "^0.9.1",
+    "@ironcalc/workbook": "^0.9.1",
+    "i18next": "^26.4.2",
+    "lucide-react": "^1.49.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-i18next": "^17.0.15"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.0.1",
+    "typescript": "7.0.2",
+    "vite": "^8.4.4"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@eve-chat/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./agent/*"
+  },
+  "scripts": {
+    "dev": "eve dev --no-ui",
+    "repl": "eve dev",
+    "build": "eve build",
+    "start": "eve start",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.134",
+    "@eve-chat/documents": "workspace:*",
+    "@eve-chat/drawings": "workspace:*",
+    "@eve-chat/workbook": "workspace:*",
+    "ai": "^7.1.4",
+    "eve": "1.14.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "just-bash": "^3.6.4",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

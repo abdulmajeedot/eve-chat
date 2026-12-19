@@ -1,0 +1,7 @@
+FROM docker.io/library/nginx:1.29-alpine
+RUN rm /etc/nginx/conf.d/default.conf
+COPY eve-chat.conf /etc/nginx/conf.d/eve-chat.conf
+COPY eve-chat-routes.inc /etc/nginx/eve-chat-routes.inc
+# from mkcert, git-ignored; the image stays on this machine (localhost/eve-chat-nginx)
+COPY eve-chat.pem eve-chat-key.pem /etc/nginx/certs/
+EXPOSE 80 443

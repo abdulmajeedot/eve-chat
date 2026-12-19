@@ -1,0 +1,1007 @@
+/* The shell's style comes from apps/workbook/shared/shell.css. */
+:root {
+  /* worked out from the theme's colours, so the drawing sits in whichever theme Eve Chat has */
+  --paper: var(--page);
+  --desk: color-mix(in oklab, var(--page) 95%, var(--text));
+  --plane: color-mix(in oklab, var(--page) 86%, transparent);
+  --grid-minor: color-mix(in oklab, var(--line) 22%, transparent);
+  --grid-major: color-mix(in oklab, var(--line) 50%, transparent);
+  --base-ink: color-mix(in oklab, var(--soft) 85%, var(--text));
+  --row-on: color-mix(in oklab, var(--accent) 12%, var(--page));
+  /* a pressed tool, a chosen row: tinted with the accent, its words in it, as a CAD toolbar does */
+  --tint: color-mix(in oklab, var(--accent) 13%, var(--page));
+  --tint-line: color-mix(in oklab, var(--accent) 35%, var(--line));
+  --tint-text: color-mix(in oklab, var(--accent) 85%, var(--text));
+  /* numbers and places, as a machine readout shows them */
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  /* what floats over the drawing: a card, lifted a little */
+  --float: 0 1px 2px rgb(0 0 0 / 8%), 0 4px 14px rgb(0 0 0 / 7%);
+}
+:root.dark {
+  --desk: color-mix(in oklab, var(--page) 80%, black);
+}
+
+.turning {
+  animation: turning 1s linear infinite;
+}
+@keyframes turning {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.drw {
+  position: relative;
+  container-type: inline-size;
+  & button,
+  & input {
+    font: inherit;
+    color: inherit;
+  }
+  & :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  & svg.lucide {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+}
+
+/* the name, then the drawings in the same row: the base chip, then each variant in its colour, to show or hide */
+.drw > header {
+  height: auto;
+  min-height: 48px;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  padding-block: 6px;
+  /* only while something happens: where there is no room, it gives way rather than taking a row */
+  & .status {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: right;
+  }
+}
+.variants {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  & .link {
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font-size: 13px;
+    cursor: pointer;
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+.chip {
+  --c: var(--base-ink);
+  display: inline-flex;
+  height: 32px;
+  box-sizing: border-box;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--page);
+  font-size: 13px;
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    opacity 0.15s;
+  & .swatch {
+    width: 12px;
+    height: 12px;
+    box-sizing: border-box;
+    flex: none;
+    border: 2px solid var(--c);
+    border-radius: 4px;
+    transition: background 0.15s;
+  }
+  & .label {
+    max-width: 180px;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .toggle {
+    display: inline-flex;
+    height: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px 0 10px;
+    border: 0;
+    border-radius: 5px 0 0 5px;
+    background: none;
+    cursor: pointer;
+  }
+  & .count {
+    display: inline-grid;
+    min-width: 20px;
+    height: 20px;
+    box-sizing: border-box;
+    place-items: center;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--hover);
+    color: var(--soft);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  & .warn {
+    color: var(--warn);
+  }
+  & .dropdown > .icon {
+    width: 26px;
+    height: 30px;
+    border-radius: 0 5px 5px 0;
+    color: var(--soft);
+  }
+  & .menu {
+    top: 34px;
+    right: auto;
+    left: -1px;
+    width: 260px;
+    & .about {
+      margin: 4px 8px 8px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+      & b {
+        color: var(--text);
+        font-weight: 600;
+      }
+    }
+    & .danger {
+      color: #dc2626;
+    }
+  }
+  & .rename {
+    width: auto;
+    min-width: 60px;
+    max-width: 180px;
+    padding: 2px 4px;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    background: var(--page);
+    font-weight: 600;
+    outline: none;
+  }
+  &.basechip {
+    gap: 8px;
+    padding-left: 10px;
+    background: var(--side);
+    & .swatch {
+      border-color: var(--base-ink);
+      background: var(--base-ink);
+    }
+    & .tag {
+      padding: 1px 5px;
+      border-radius: 3px;
+      background: var(--hover);
+      color: var(--soft);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    & .dropdown > .icon {
+      margin-left: -4px;
+    }
+  }
+  /* a variant that is shown is filled with its colour; a hidden one is only outlined */
+  &:not(.basechip, .add) {
+    opacity: 0.62;
+    &:hover {
+      opacity: 0.9;
+    }
+  }
+  &.on {
+    border-color: color-mix(in srgb, var(--c) 55%, var(--line));
+    background: color-mix(in srgb, var(--c) 9%, var(--page));
+    opacity: 1 !important;
+    & .swatch {
+      background: var(--c);
+    }
+    & .label {
+      color: color-mix(in srgb, var(--c) 70%, var(--text));
+    }
+    & .count {
+      background: var(--c);
+      color: #fff;
+    }
+  }
+  &:not(.on) .label {
+    text-decoration: line-through;
+    text-decoration-color: color-mix(in srgb, var(--soft) 60%, transparent);
+  }
+  &.basechip .label {
+    text-decoration: none;
+  }
+  & .toggle:hover,
+  & .dropdown > .icon:hover {
+    background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
+  &.add {
+    gap: 6px;
+    padding: 0 12px 0 9px;
+    border-style: dashed;
+    background: none;
+    color: var(--soft);
+    cursor: pointer;
+    &:hover:not(:disabled) {
+      border-color: var(--tint-line);
+      background: var(--tint);
+      color: var(--tint-text);
+    }
+  }
+}
+
+/* how to show them */
+.tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  /* the ways to show them, as a toolbar's toggles: the one in use tinted, its words in the accent */
+  & .segmented {
+    display: inline-flex;
+    gap: 2px;
+    & button {
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      background: none;
+      color: var(--soft);
+      font-weight: 500;
+      cursor: pointer;
+      &:hover {
+        background: var(--hover);
+        color: var(--text);
+      }
+      &[aria-pressed="true"] {
+        border-color: var(--tint-line);
+        background: var(--tint);
+        color: var(--tint-text);
+        font-weight: 600;
+      }
+    }
+    &::after {
+      width: 1px;
+      margin: 4px 0 4px 8px;
+      background: var(--line);
+      content: "";
+    }
+  }
+  & .plain {
+    display: inline-flex;
+    height: 28px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: none;
+    font-weight: 500;
+    cursor: pointer;
+    & svg.lucide {
+      color: var(--soft);
+    }
+    &:hover {
+      background: var(--hover);
+    }
+  }
+  & .check,
+  & .range {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--soft);
+    cursor: pointer;
+    user-select: none;
+    & input {
+      margin: 0;
+      accent-color: var(--accent);
+    }
+    & input[type="range"] {
+      width: 90px;
+    }
+  }
+}
+
+/* where the drawing is */
+.canvas {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 220px;
+  /* a squared floor, every fifth line stronger, as a CAD view's grid */
+  background-color: var(--desk);
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px), linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid-minor) 1px, transparent 1px), linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+  background-size:
+    100px 100px,
+    100px 100px,
+    20px 20px,
+    20px 20px;
+  background-position: -1px -1px;
+  & > .loading {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 7px 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--page);
+    box-shadow: var(--float);
+    color: var(--soft);
+    font-size: 13px;
+    font-weight: 500;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+}
+.grid {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 1px;
+  background: var(--line);
+  & .sheet {
+    min-height: 200px;
+    background: var(--paper);
+  }
+}
+.panel-title {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--page);
+  box-shadow: var(--float);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+  & i {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+  }
+}
+
+.sheet {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  &.dragging {
+    cursor: grabbing;
+  }
+  & > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* the ink: lines keep one width at any zoom */
+.sheet path,
+.plane path {
+  fill: none;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sheet text,
+.plane text {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  stroke: none;
+}
+.sheet path.fill,
+.plane path.fill {
+  stroke: none;
+}
+.base path {
+  stroke: var(--base-ink);
+}
+.base path.fill,
+.base text {
+  fill: var(--base-ink);
+}
+/* faded shape by shape, as the rows are below: an opacity for the whole would be drawn apart each frame */
+.faded .base :is(path, text) {
+  stroke-opacity: 0.3;
+  fill-opacity: 0.3;
+}
+.ghost {
+  opacity: 0.35;
+  & path {
+    stroke: var(--base-ink);
+  }
+  & path.fill,
+  & text {
+    fill: var(--base-ink);
+  }
+}
+.variant {
+  & .chg {
+    cursor: pointer;
+  }
+  & .new path {
+    stroke: var(--c);
+    stroke-width: 2;
+  }
+  & .new path.fill,
+  & .new text {
+    fill: var(--c);
+  }
+  /* what it was, a step back; by each shape's own opacity, as a group's would be drawn apart for each change */
+  & .old path {
+    stroke: var(--c);
+    stroke-opacity: 0.75;
+    stroke-width: 1.2;
+    stroke-dasharray: 4 4;
+  }
+  & .old path.fill,
+  & .old text {
+    fill: var(--c);
+    fill-opacity: 0.38;
+  }
+}
+/* one row chosen: the rest steps back, so it stands out without being changed. The other rows are
+   dimmed shape by shape (view.tsx): a group's opacity would be drawn apart, for each of hundreds. */
+.sheet.focusing .base :is(path, text) {
+  stroke-opacity: 0.18;
+  fill-opacity: 0.18;
+}
+
+.marker {
+  cursor: pointer;
+  & > circle:first-of-type {
+    fill: var(--paper);
+    stroke: var(--text);
+    stroke-width: 1.2;
+    vector-effect: non-scaling-stroke;
+  }
+  & text {
+    fill: var(--text);
+    font-family: var(--mono);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  & .dot {
+    stroke: var(--paper);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+  }
+  &:hover > circle:first-of-type {
+    fill: var(--hover);
+  }
+  &.on > circle:first-of-type {
+    fill: var(--accent);
+    stroke: var(--accent);
+  }
+  &.on text {
+    fill: var(--accent-text);
+  }
+}
+
+/* 3D: the base with each variant above it */
+.stage3d {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  place-items: center;
+  overflow: hidden;
+  cursor: grab;
+  perspective: 1600px;
+  touch-action: none;
+  user-select: none;
+  &.dragging {
+    cursor: grabbing;
+  }
+}
+.stack {
+  position: relative;
+  transform-style: preserve-3d;
+}
+.plane {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 3px;
+  background: var(--plane);
+  box-shadow: 0 8px 18px rgb(0 0 0 / 10%);
+  & > span {
+    position: absolute;
+    top: 5px;
+    left: 9px;
+    max-width: 80%;
+    overflow: hidden;
+    color: var(--soft);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+/* the table of changes */
+.table {
+  position: relative;
+  display: flex;
+  flex: none;
+  min-height: 0;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  background: var(--page);
+}
+.splitter {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+  &:hover {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
+.table-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  & svg.lucide {
+    color: var(--soft);
+    transform: rotate(-90deg);
+    transition: transform 0.15s;
+  }
+  /* a panel's head, as a CAD side panel has it: small, spaced capitals */
+  & b {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+  & span {
+    color: var(--soft);
+  }
+  &[aria-expanded="true"] svg.lucide {
+    transform: none;
+  }
+  &:hover {
+    background: var(--hover);
+  }
+}
+.table-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  & .none {
+    margin: 16px 12px;
+    color: var(--soft);
+    font-size: 13px;
+  }
+  & table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+  }
+  & thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--page);
+    color: var(--soft);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-align: left;
+    text-transform: uppercase;
+    white-space: nowrap;
+    &.v {
+      border-bottom: 2px solid var(--c);
+      color: color-mix(in srgb, var(--c) 75%, var(--text));
+      & i {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        margin-right: 6px;
+        border-radius: 3px;
+        background: var(--c);
+      }
+    }
+  }
+  & .section th {
+    padding: 12px 10px 4px;
+    border-bottom: 1px solid var(--line);
+    color: var(--soft);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-align: left;
+    text-transform: uppercase;
+    & span {
+      margin-left: 4px;
+      color: var(--soft);
+      font-weight: 600;
+    }
+  }
+  & tbody tr[data-row] {
+    cursor: pointer;
+    & td {
+      padding: 6px 10px;
+      border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+      vertical-align: top;
+    }
+    &:hover td {
+      background: var(--hover);
+    }
+    /* the chosen row, as a CAD list marks it: tinted, its name in the accent */
+    &[aria-selected="true"] td {
+      background: var(--row-on);
+    }
+    &[aria-selected="true"] td.part b {
+      color: var(--tint-text);
+    }
+    &[aria-selected="true"] td.n span {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+  }
+  & td.n,
+  & th.n {
+    width: 28px;
+    padding-right: 0 !important;
+  }
+  & td.n span {
+    display: inline-grid;
+    width: 22px;
+    height: 22px;
+    box-sizing: border-box;
+    place-items: center;
+    border: 1.2px solid var(--text);
+    border-radius: 99px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+  & td.part {
+    min-width: 140px;
+    & b {
+      display: block;
+      font-weight: 600;
+    }
+    & small {
+      color: var(--soft);
+      font-size: 12px;
+    }
+  }
+  /* sizes and places as a readout shows them: fixed-width figures */
+  & td.was,
+  & td.v {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    line-height: 22px;
+  }
+  & td.was {
+    color: var(--soft);
+  }
+  & td.v {
+    min-width: 110px;
+    &.changed,
+    &.added {
+      color: color-mix(in srgb, var(--c) 78%, var(--text));
+      font-weight: 600;
+    }
+    &.added::before {
+      content: "+ ";
+    }
+    &.removed {
+      color: var(--soft);
+      text-decoration: line-through;
+      text-decoration-color: var(--c);
+      text-decoration-thickness: 2px;
+    }
+  }
+  & .nothing {
+    color: color-mix(in srgb, var(--soft) 60%, transparent);
+    font-weight: 400;
+  }
+}
+
+/* with no variants yet */
+.invite {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 16px 18px;
+  border-top: 1px solid var(--line);
+  & > svg.lucide {
+    width: 22px;
+    height: 22px;
+    color: var(--accent);
+  }
+  & div {
+    display: flex;
+    flex: 1;
+    min-width: 220px;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 13px;
+    & span {
+      color: var(--soft);
+    }
+  }
+}
+.first {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 24px;
+}
+.dropzone {
+  display: flex;
+  width: min(100%, 460px);
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 24px;
+  border: 2px dashed var(--line);
+  border-radius: 14px;
+  background: none;
+  font-size: 14px;
+  cursor: pointer;
+  & svg.lucide {
+    width: 28px;
+    height: 28px;
+    color: var(--accent);
+  }
+  & span {
+    color: var(--soft);
+    font-size: 13px;
+  }
+  &:hover {
+    border-color: var(--accent);
+  }
+}
+.dropping {
+  position: absolute;
+  inset: 44px 8px 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--page) 82%, transparent);
+  color: var(--accent);
+  font-size: 15px;
+  pointer-events: none;
+  & svg.lucide {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+/* little room: the names get shorter, and the table shares the height */
+@container (max-width: 520px) {
+  .chip .label {
+    max-width: 110px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .base,
+  .chg,
+  .markers,
+  .chip {
+    transition: none;
+  }
+}
+
+/* which layers are shown */
+.layers-pick {
+  position: relative;
+  & > .plain {
+    & .off {
+      padding: 0 6px;
+      border-radius: 9px;
+      background: var(--hover);
+      color: var(--soft);
+      font-size: 11.5px;
+    }
+    & .chev {
+      width: 14px;
+      height: 14px;
+      color: var(--soft);
+    }
+    &[aria-expanded="true"] {
+      border-color: var(--tint-line);
+      background: var(--tint);
+      color: var(--tint-text);
+    }
+  }
+  & .pick {
+    position: absolute;
+    top: 34px;
+    left: 0;
+    z-index: 50;
+    box-sizing: border-box;
+    width: 320px;
+    max-height: min(60vh, 480px);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--page);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  }
+  & .pick-head {
+    position: sticky;
+    top: -4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: -4px -4px 2px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--page);
+    & b {
+      flex: 1;
+      font-weight: 600;
+    }
+    & .link {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--accent);
+      font-size: 12.5px;
+      cursor: pointer;
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & li button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+    &:hover {
+      background: var(--hover);
+    }
+    & .box {
+      position: relative;
+      flex: none;
+      width: 14px;
+      height: 14px;
+      box-sizing: border-box;
+      border: 1.5px solid var(--soft);
+      border-radius: 4px;
+    }
+    &[aria-pressed="true"] .box {
+      border-color: var(--accent);
+      background: var(--accent);
+      &::after {
+        position: absolute;
+        top: 1px;
+        left: 4px;
+        width: 3px;
+        height: 7px;
+        border: solid var(--page);
+        border-width: 0 2px 2px 0;
+        content: "";
+        transform: rotate(45deg);
+      }
+    }
+    & .swatch {
+      flex: none;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 1px var(--line);
+    }
+    & .name {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      & small {
+        overflow: hidden;
+        color: var(--soft);
+        font-size: 11.5px;
+        text-overflow: ellipsis;
+      }
+    }
+    & .n {
+      flex: none;
+      color: var(--soft);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    &[aria-pressed="false"] :is(.name, .swatch) {
+      opacity: 0.5;
+    }
+  }
+}

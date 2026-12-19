@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Eve Chat",
+  "version": "0.4.0",
+  "description": "Eve Chat in the side panel, and the tools its browser agent uses on your tabs.",
+  "minimum_chrome_version": "121",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8JNLs0rQjJYpoNczMhHspk8A1LrfaXpfHRNJCkz89H7AVEh8z2IIx1bM2ECwrFvc4INTCasVMkVogX7MGduQFztG0OxYPKgoDBiw1Z0NbakUq6sPSkCulNHrbwGUEBeB4AKB6AWZTgToyKSDVsVLhWWFUIcA2IQgWbUcVSFTdzRIEU5/oS2uXhLH77zKy3psBaKfdoDsQYnAu8jCEHBKTtysIP/0jHHxyLfF50UAIP6fBbRMIHAx2sGLWYU6KgXE5KFf3Iq2BCN3vM5U0BaKCyLQVeB41LwZMBnqHvXUW5bLT2Xve9AriGfE1MIV5c74KPUpfjYqRYnM1MZGHAnCkQIDAQAB",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "tabs",
+    "scripting",
+    "sidePanel",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://127.0.0.1/*",
+      "https://localhost/*",
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ]
+  },
+  "action": {
+    "default_title": "Open Eve Chat"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  }
+}
