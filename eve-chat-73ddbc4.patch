@@ -1,0 +1,1157 @@
+From 73ddbc44e0fa90f0f84ae11f8519f80d9eec4eb3 Mon Sep 17 00:00:00 2001
+From: Abdul Majeed <155665525+abdulmajeedot@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 12:42:40 +0530
+Subject: [PATCH] Copy page pictures into documents, export pages to Word,
+ retry broken replies
+
+- Browser agent: copy_picture lists a page's pictures and keeps one with a
+  document as picture:<name>, so the model never handles image data. Only an
+  address exactly as the page lists it is fetched.
+- Documents: POST documents/:id/pictures keeps a PNG/JPEG/WebP/GIF picture;
+  agent edits that use a picture's web address are refused, since documents
+  load nothing from the web.
+- Documents: Word (.docx) download for pages, built from the drawn page:
+  headings, lists, tables (widths, padding, merged cells), cards as a table,
+  pictures and drawings.
+- Browser agent: a reply whose stream breaks off is asked again, up to three
+  times, instead of ending the turn.
+- Extension 0.5.1, so the chat asks for the update; the web build now
+  depends on the extension's manifest and protocol.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+
+========================================================================
+WHAT THIS PATCH CHANGES, AND WHY
+========================================================================
+Everything between this line and the diff is notes: `git am` and
+`git apply` skip it.
+
+Apply on top of 088f8dc ("Initial commit"):
+    git am  eve-chat-73ddbc4.patch      (keeps author and message)
+    git apply eve-chat-73ddbc4.patch    (changes only)
+Then run: pnpm install --offline && pnpm build && pnpm start,
+and reload the extension in Chrome (chrome://extensions -> Eve Chat).
+
+------------------------------------------------------------------------
+1. Browser agent: pictures from a web page into a document
+------------------------------------------------------------------------
+Problem
+  Asked to "add the product photo to the document", the agent wrote
+  <img src="https://vguard.com/...png">. Documents load nothing from
+  the web (CSP img-src data:), so only the alt text showed, and the
+  tool accepted it without a word. When it tried the other way, copying
+  the picture's base64 through the model, the edit hit the output
+  token limit, a piece didn't match, and a cut-off JPEG ended up in the
+  document. Both times it told the user it had worked.
+
+Change
+  New tool copy_picture (apps/web/src/browser/tools.ts):
+    - without url: lists the working tab's pictures, largest first,
+      with size, alt text and address (marked as outside text);
+    - with url and document: the extension fetches that picture, the
+      page hands it to the documents server, and the model gets back
+      only "picture:<12 hex>" to use in <img src>. The picture's bytes
+      never pass through the model.
+  Extension (apps/extension/src/tools.ts, injected.ts):
+    - picturesInPage() collects <img> (currentSrc and the largest
+      srcset size), large CSS background pictures and og:image;
+    - copy_picture fetches ONLY an address exactly as that list has it.
+      A model misled by a page can't make the extension fetch an address
+      of its own, such as one with chat text in its query;
+    - the picture is decoded and drawn again on an OffscreenCanvas,
+      at most 1600 px on its longest side: photos become JPEG (0.86),
+      what can be see-through stays PNG (WebP when over 3 MB). Drawing
+      it again keeps only pixels; SVG is refused; 25 MB and 20 s limits.
+  Documents server:
+    - POST /api/documents/<id or name>/pictures {data} keeps a
+      data:image/(png|jpeg|webp|gif);base64 picture (max 10 MB) with the
+      document, named by its hash, and returns the name
+      (server/api.ts, Document.keepPicture in server/documents.ts);
+    - create_document, edit_document and write_slides refuse a picture
+      by its web address (<img|source|image|video src/srcset/poster/
+      href=http...> or url(http...)) in what the agent writes now, with
+      an error that points to copy_picture (server/run.ts). Imported
+      files that already hold such addresses can still be edited.
+  Permissions: copy_picture counts as reading the tab (gate.ts READING),
+  so on a site not allowed yet the user is asked first, as for read_page.
+
+------------------------------------------------------------------------
+2. Browser agent: replies whose stream breaks off are asked again
+------------------------------------------------------------------------
+Problem
+  The panel showed POST .../browser/responses net::ERR_INCOMPLETE_
+  CHUNKED_ENCODING 200 (OK) and the chat said "network error" and
+  stopped. pi retries a request only when it fails before its answer
+  starts; a stream cut in the middle (a proxy, the gateway or the
+  model's server) ended the whole turn.
+
+Change (apps/web/src/browser/session.ts)
+  recovered() runs after every step. When the last reply failed with a
+  connection-level message (network error, failed to fetch, connection
+  error, terminated, socket hang up, ECONNRESET, ...), the half reply is
+  taken back and the step is asked again: up to 3 times, after 1, 2 and
+  4 seconds. A step that failed ran no tool, so nothing is repeated.
+  Stop ends it at once. The old "request too long" retry is in the same
+  loop. Each retry logs "[browser agent] the reply broke off ...".
+  Note: the gateway (read_s: 300) and Node's fetch both give up on a
+  model that sends nothing for 5 minutes; that is not changed here.
+
+------------------------------------------------------------------------
+3. Documents: Word (.docx) download for pages
+------------------------------------------------------------------------
+New apps/documents/src/docx.ts; Download menu: Word for pages,
+PowerPoint for presentations (main.tsx, files.ts). No new package:
+JSZip, as the PowerPoint export uses.
+  - Made from the page as it is drawn (the same hidden frame as the
+    PowerPoint export), with computed styles: font, colours, sizes,
+    bold, italic, strike, underline, highlights (pills), alignment,
+    heading lines (border-top/bottom of a whole element).
+  - Headings are Word headings (navigation pane), lists are Word lists
+    (each numbered list starts again, <ol start> kept), links are links.
+  - Tables: column widths and cell padding as on the page, header rows
+    repeat, colspan and rowspan (vMerge), cell shading, one grid of
+    lines, no spacing inside cells.
+  - Boxes side by side (flex/grid rows such as cards) become a table
+    without lines, keeping each card's shading and top line.
+  - Pictures go in as they are (PNG/JPEG); others and every <svg> or
+    <canvas> are drawn into a PNG at twice their size.
+  - A4, 2 cm margins; the body font, colour and size become the
+    document's defaults.
+
+------------------------------------------------------------------------
+4. Extension version and build
+------------------------------------------------------------------------
+  - Extension 0.4.0 -> 0.5.1. The chat compares this version with the
+    extension that answers and asks the user to update it. The first
+    copy_picture test failed with "has no tool copy_picture" because
+    Chrome still ran the old extension and the version hadn't changed.
+  - turbo.json: @eve-chat/web#build also depends on the extension's
+    manifest.json and protocol.ts, which the web app imports. Before,
+    turbo reused a cached web build that still expected the old version.
+
+------------------------------------------------------------------------
+Tested
+------------------------------------------------------------------------
+  - pnpm typecheck (6 packages), unit tests 9/9, pnpm build.
+  - Documents API through nginx on a scratch document (deleted after):
+    a web address is refused, SVG data is refused, a picture is kept by
+    the document's name, <img src="picture:..."> is accepted and served.
+  - Word export in headless Chrome: the V-Guard page (headings, cards,
+    lists, both specification tables, picture, link) and a scratch page
+    (rowspan/colspan, <ol start=3>, a bordered box, cards, an <svg>);
+    all XML parts are well-formed.
+  - Not tested yet: copy_picture end to end in Chrome (needs the
+    reloaded extension), and the .docx opened in Word on this PC.
+
+Known gaps
+  - Pictures copied but never placed stay in the document's folder.
+  - A very large picture is decoded whole before it is made smaller.
+  - SVG charts styled by the page's CSS classes may lose those styles
+    in Word.
+  - The web-address check sees the first address of a srcset only; the
+    document's CSP is what blocks web pictures in the end.
+========================================================================
+
+ apps/documents/server/api.ts        |   7 +
+ apps/documents/server/documents.ts  |  29 +-
+ apps/documents/server/run.ts        |  16 +
+ apps/documents/src/docx.ts          | 475 ++++++++++++++++++++++++++++
+ apps/documents/src/files.ts         |   6 +-
+ apps/documents/src/main.tsx         |   3 +-
+ apps/extension/public/manifest.json |   2 +-
+ apps/extension/src/injected.ts      |  50 +++
+ apps/extension/src/protocol.ts      |   2 +
+ apps/extension/src/tools.ts         |  71 ++++-
+ apps/web/src/browser/calls.ts       |   2 +
+ apps/web/src/browser/gate.ts        |   2 +-
+ apps/web/src/browser/session.ts     |  48 ++-
+ apps/web/src/browser/tools.ts       |  46 +++
+ turbo.json                          |   5 +
+ 15 files changed, 747 insertions(+), 17 deletions(-)
+ create mode 100644 apps/documents/src/docx.ts
+
+diff --git a/apps/documents/server/api.ts b/apps/documents/server/api.ts
+index d99ccbd..83f0e28 100644
+--- a/apps/documents/server/api.ts
++++ b/apps/documents/server/api.ts
+@@ -126,6 +126,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Prom
+       res.setHeader("cache-control", "private, max-age=31536000, immutable");
+       return res.end(readFileSync(it.picture(name)));
+     }
++    case "POST documents/id/pictures": {
++      // by id or name, as the agent gives it
++      const { data } = await read<{ data?: string }>();
++      if (typeof data !== "string") throw new Refused(400, "Send the picture as data.");
++      const it = shelf.find(decodeURIComponent(id));
++      return json({ name: it.keepPicture(data), document: { id: it.meta.id, name: it.meta.name } });
++    }
+     case "POST documents/id/type": {
+       const { from, old, text } = await read<Partial<Patch>>();
+       if (!Number.isInteger(from) || from! < 0 || typeof old !== "string" || typeof text !== "string") throw new Refused(400, "Nothing to change.");
+diff --git a/apps/documents/server/documents.ts b/apps/documents/server/documents.ts
+index 5d847fd..0462aa7 100644
+--- a/apps/documents/server/documents.ts
++++ b/apps/documents/server/documents.ts
+@@ -79,14 +79,24 @@ export class Document {
+    * reads a picture as letters, and the page loads each one only once.
+    */
+   private withPictures(text: string): string {
+-    return text.replace(INLINE, (data) => {
+-      const name = createHash("sha256").update(data).digest("hex").slice(0, 12);
+-      if (!existsSync(this.picture(name))) {
+-        mkdirSync(this.file("pictures"), { recursive: true });
+-        write(this.picture(name), data);
+-      }
+-      return `picture:${name}`;
+-    });
++    return text.replace(INLINE, (data) => `picture:${this.kept(data)}`);
++  }
++  private kept(data: string): string {
++    const name = createHash("sha256").update(data).digest("hex").slice(0, 12);
++    if (!existsSync(this.picture(name))) {
++      mkdirSync(this.file("pictures"), { recursive: true });
++      write(this.picture(name), data);
++    }
++    return name;
++  }
++  /**
++   * A picture brought in whole, as a data: address: the Browser agent copies one from a web page, so
++   * its letters never pass through the model. Its name is what goes into <img src="picture:…">.
++   */
++  keepPicture(data: string): string {
++    if (!WHOLE_PICTURE.test(data)) throw new Error("That isn't a PNG, JPEG, WebP or GIF picture.");
++    if (data.length > MOST_PICTURE) throw new Error("That picture is larger than 10 MB.");
++    return this.kept(data);
+   }
+   /** Where the picture is, as a data: address. */
+   picture = (name: string) => this.file(`pictures/${name}`);
+@@ -215,6 +225,9 @@ const ID = /^doc_[a-z0-9]{10}$/;
+ /** A picture written into the text. Small ones may stay. */
+ const INLINE = /data:image\/[\w.+-]+(?:;[\w=-]+)*,[\w+/=%.~!*-]{1000,}/g;
+ const PICTURE = /\bpicture:([0-9a-f]{12})\b/g;
++/** All that keepPicture takes: raster pictures only, so none can hold a script. */
++const WHOLE_PICTURE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
++const MOST_PICTURE = 10 * 1024 * 1024;
+ export const isPicture = (name: string) => /^[0-9a-f]{12}$/.test(name);
+ 
+ /** One person's documents. All that the API and the tools do goes through one, so nobody reaches another's. */
+diff --git a/apps/documents/server/run.ts b/apps/documents/server/run.ts
+index 1bc16b5..cf6eccd 100644
+--- a/apps/documents/server/run.ts
++++ b/apps/documents/server/run.ts
+@@ -52,7 +52,23 @@ function slidesFrom(format: Format, given: unknown): string[] {
+ const takenNote = (asked = "", given: string) =>
+   / \d+$/.test(given) && given.replace(/ \d+$/, "") === asked.replace(/\s+/g, " ").trim().slice(0, 100) ? ` Another document is already called ${asked.trim()}, so this one is ${given}: use that name from now on.` : "";
+ 
++/**
++ * A picture by its web address. A document loads nothing from the web, so it would show as an empty
++ * box while the agent believes it is there. Only what an agent writes now is checked: an imported
++ * file may have such an address, and that mustn't stop every later change.
++ */
++const WEB_PICTURE = /<(?:img|source|image|video)\b[^>]*?\s(?:src|srcset|poster|href|xlink:href)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
++function noWebPictures(...texts: unknown[]) {
++  for (const text of texts)
++    if (typeof text === "string" && WEB_PICTURE.test(text))
++      throw new Error(
++        "Nothing was changed: a picture by its web address never shows in a document, which loads nothing from the web. " +
++          "Use <img src=\"picture:…\"> with a picture kept with a document (the Browser agent's copy_picture gives one for a picture on a page), or draw an <svg>.",
++      );
++}
++
+ export function run(shelf: Shelf, tool: ToolName, args: Args, who: { run: string; label: string }): Answer {
++  noWebPictures(args.content, args.style, ...(Array.isArray(args.slides) ? args.slides : []), ...(Array.isArray(args.edits) ? args.edits.map((e: { new_text?: unknown } | null) => e?.new_text) : []));
+   const about = ({ meta: { id, name } }: Document) => ({ document: { id, name } });
+ 
+   switch (tool) {
+diff --git a/apps/documents/src/docx.ts b/apps/documents/src/docx.ts
+new file mode 100644
+index 0000000..9a69654
+--- /dev/null
++++ b/apps/documents/src/docx.ts
+@@ -0,0 +1,475 @@
++import JSZip from "jszip";
++import { esc } from "./office.ts";
++
++/**
++ * A page as a Word file, made from the page as it is drawn (render.ts), so it looks as it does here
++ * and stays editable: headings, paragraphs, lists, tables and pictures become Word's own. Boxes side
++ * by side, such as cards, become a table without lines, since Word has no boxes that float. Drawings
++ * (<svg>) go in as pictures.
++ */
++
++const A4 = { width: 11906, height: 16838, margin: 1134 }; // twips: 1/1440 inch
++const TEXT_WIDTH = A4.width - 2 * A4.margin;
++const EMU_PER_PX = 9525;
++const MOST_EMU = TEXT_WIDTH * 635;
++const SKIP = new Set(["style", "script", "template", "head", "title", "meta", "link", "noscript"]);
++const HEADING = /^h([1-6])$/;
++
++interface Picture {
++  id: string;
++  file: string;
++  bytes: Uint8Array;
++}
++interface Numbering {
++  id: number;
++  ordered: boolean;
++  start: number;
++}
++
++/** Text Word can hold: no control characters, which XML doesn't allow. */
++const clean = (text: string) => esc(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, ""));
++
++/** rgb(…) as Word writes colours, or undefined when it is see-through. */
++function hex(color: string): string | undefined {
++  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?/.exec(color);
++  if (!m) return undefined;
++  const alpha = m[4] === undefined ? 1 : m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number(m[4]);
++  if (alpha < 0.1) return undefined;
++  return [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("").toUpperCase();
++}
++
++class Writer {
++  private readonly view: Window;
++  private readonly pictures: Picture[] = [];
++  private readonly links = new Map<string, string>();
++  readonly numberings: Numbering[] = [];
++  private next = 3; // rId1 styles, rId2 numbering
++  private drawings = 0;
++  readonly body: { color: string | undefined; size: number; font: string };
++
++  constructor(page: Document) {
++    this.view = page.defaultView!;
++    const style = this.view.getComputedStyle(page.body);
++    this.body = {
++      color: hex(style.color),
++      size: Number.parseFloat(style.fontSize) || 16,
++      font: (style.fontFamily.split(",")[0] ?? "Calibri").replace(/["']/g, "").trim() || "Calibri",
++    };
++  }
++
++  private css = (el: Element) => this.view.getComputedStyle(el);
++  private shown = (el: Element) => !SKIP.has(el.localName) && this.css(el).display !== "none" && this.css(el).visibility !== "hidden";
++  /** Part of a line of text; a picture is, unless it stands on its own. */
++  private inline = (el: Element) => /^inline/.test(this.css(el).display);
++
++  private rid() {
++    return `rId${this.next++}`;
++  }
++  relations(): string {
++    const items = [
++      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
++      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>`,
++      ...this.pictures.map((p) => `<Relationship Id="${p.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${p.file}"/>`),
++      ...[...this.links].map(([href, id]) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${clean(href)}" TargetMode="External"/>`),
++    ];
++    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.join("")}</Relationships>`;
++  }
++  media = () => this.pictures;
++
++  // --- blocks
++
++  /** The blocks inside an element: runs of inline content become paragraphs, the rest goes down. */
++  async blocks(el: Element, level = 0): Promise<string[]> {
++    const out: string[] = [];
++    let pending: Node[] = [];
++    const flush = async () => {
++      if (pending.some((n) => (n.nodeType === 3 ? n.textContent!.trim() : true))) out.push(await this.paragraph(el, pending));
++      pending = [];
++    };
++    for (const node of el.childNodes) {
++      if (node.nodeType === 3) {
++        pending.push(node);
++        continue;
++      }
++      if (node.nodeType !== 1) continue;
++      const child = node as Element;
++      if (!this.shown(child)) continue;
++      if (this.inline(child)) {
++        pending.push(child);
++        continue;
++      }
++      await flush();
++      out.push(...(await this.block(child, level)));
++    }
++    await flush();
++    return out;
++  }
++
++  private async block(el: Element, level: number): Promise<string[]> {
++    const name = el.localName;
++    if (name === "table") return [await this.table(el)];
++    if (name === "ul" || name === "ol") return this.list(el, level, name === "ol");
++    if (name === "img" || name === "svg" || name === "canvas") return [await this.paragraph(el.parentElement ?? el, [el])];
++    if (name === "hr") return [`<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="${hex(this.css(el).borderTopColor) ?? "D0D7DE"}"/></w:pBdr></w:pPr></w:p>`];
++    if (name === "br") return ["<w:p/>"];
++    if (HEADING.test(name) || name === "p" || name === "pre" || name === "figcaption" || name === "caption") return [await this.paragraph(el, [...el.childNodes])];
++    const side = this.sideBySide(el);
++    if (side) return [await this.boxes(side)];
++    return this.blocks(el, level);
++  }
++
++  /** Children laid out in a row, such as cards or columns, grouped by row. */
++  private sideBySide(el: Element): Element[][] | undefined {
++    const display = this.css(el).display;
++    if (!/flex|grid/.test(display)) return undefined;
++    const kids = [...el.children].filter((k) => this.shown(k) && !this.inline(k));
++    if (kids.length < 2) return undefined;
++    const rows: Element[][] = [];
++    for (const kid of kids) {
++      const top = kid.getBoundingClientRect().top;
++      const row = rows.find((r) => Math.abs(r[0]!.getBoundingClientRect().top - top) < 4);
++      if (row) row.push(kid);
++      else rows.push([kid]);
++    }
++    return rows.some((r) => r.length > 1) ? rows : undefined;
++  }
++
++  private async boxes(rows: Element[][]): Promise<string> {
++    const out: string[] = [];
++    for (const row of rows) {
++      const total = row.reduce((sum, k) => sum + k.getBoundingClientRect().width, 0) || 1;
++      const widths = row.map((k) => Math.max(600, Math.round((k.getBoundingClientRect().width / total) * TEXT_WIDTH)));
++      const cells = [];
++      for (const [i, kid] of row.entries()) {
++        const style = this.css(kid);
++        const fill = hex(style.backgroundColor);
++        const top = Number.parseFloat(style.borderTopWidth) > 0 ? hex(style.borderTopColor) : undefined;
++        const borders = top ? `<w:tcBorders><w:top w:val="single" w:sz="${Math.min(48, Math.round(Number.parseFloat(style.borderTopWidth) * 6))}" w:color="${top}"/></w:tcBorders>` : "";
++        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/>${borders}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ""}</w:tcPr>${this.cellBody(await this.inCell(kid))}</w:tc>`);
++      }
++      out.push(
++        `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/><w:tblCellSpacing w:w="60" w:type="dxa"/><w:tblCellMar><w:top w:w="100" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar></w:tblPr>` +
++          `<w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid><w:tr>${cells.join("")}</w:tr></w:tbl>`,
++      );
++    }
++    return out.join("<w:p/>");
++  }
++
++  /** Inside a cell or box: what draws its lines and spacing is the table. */
++  private readonly cells = new Set<Element>();
++  private depth = 0;
++  private async inCell(el: Element) {
++    this.cells.add(el);
++    this.depth++;
++    try {
++      return await this.blocks(el);
++    } finally {
++      this.depth--;
++    }
++  }
++
++  /** A cell must end with a paragraph. */
++  private cellBody(blocks: string[]) {
++    if (!blocks.length) return "<w:p/>";
++    return blocks.at(-1)!.startsWith("<w:tbl>") ? `${blocks.join("")}<w:p/>` : blocks.join("");
++  }
++
++  private async table(el: Element): Promise<string> {
++    const rows = [...el.querySelectorAll("tr")].filter((tr) => tr.closest("table") === el && this.shown(tr));
++    const columns = Math.max(1, ...rows.map((tr) => [...tr.children].reduce((n, c) => n + ((c as HTMLTableCellElement).colSpan || 1), 0)));
++    // the columns as wide as on the page, from a row that has them all
++    const full = rows.find((tr) => tr.children.length === columns);
++    const drawn = full ? [...full.children].map((c) => c.getBoundingClientRect().width) : [];
++    const total = drawn.reduce((a, b) => a + b, 0);
++    const grid = total > 0 ? drawn.map((w) => Math.round((w / total) * TEXT_WIDTH)) : Array.from({ length: columns }, () => Math.round(TEXT_WIDTH / columns));
++    const first = el.querySelector("td, th") ?? el;
++    const pad = this.css(first);
++    const mar = (side: string) => Math.min(400, Math.round((Number.parseFloat(pad.getPropertyValue(`padding-${side}`)) || 0) * 15));
++    const line = hex(this.css(first).borderTopColor) ?? "D0D7DE";
++    const border = (side: string) => `<w:${side} w:val="single" w:sz="4" w:color="${line}"/>`;
++    const out: string[] = [];
++    const widthOf = (column: number, span: number) => grid.slice(column, column + span).reduce((a, b) => a + b, 0) || Math.round(TEXT_WIDTH / columns);
++    // a cell over several rows: Word wants an empty, merged cell in its place in each row below
++    const below = new Map<number, { rows: number; span: number; fill: string }>();
++    const merged = (column: number) => {
++      const { span, fill } = below.get(column)!;
++      const rows = below.get(column)!.rows - 1;
++      if (rows > 0) below.set(column, { rows, span, fill });
++      else below.delete(column);
++      return { span, xml: `<w:tc><w:tcPr><w:tcW w:w="${widthOf(column, span)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ""}<w:vMerge/>${fill}</w:tcPr><w:p/></w:tc>` };
++    };
++    for (const tr of rows) {
++      const head = tr.parentElement?.localName === "thead" || [...tr.children].every((c) => c.localName === "th");
++      const cells = [];
++      let column = 0;
++      for (const cell of [...tr.children] as HTMLTableCellElement[]) {
++        if (!this.shown(cell)) continue;
++        while (below.has(column)) {
++          const { span, xml } = merged(column);
++          cells.push(xml);
++          column += span;
++        }
++        const span = Math.max(1, cell.colSpan || 1);
++        const down = Math.max(1, cell.rowSpan || 1);
++        const color = hex(this.css(cell).backgroundColor) ?? hex(this.css(tr).backgroundColor);
++        const fill = color ? `<w:shd w:val="clear" w:color="auto" w:fill="${color}"/>` : "";
++        if (down > 1) below.set(column, { rows: down - 1, span, fill });
++        const align = this.css(cell).verticalAlign === "top" ? "top" : "center";
++        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${widthOf(column, span)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ""}${down > 1 ? `<w:vMerge w:val="restart"/>` : ""}${fill}<w:vAlign w:val="${align}"/></w:tcPr>${this.cellBody(await this.inCell(cell))}</w:tc>`);
++        column += span;
++      }
++      for (const at of [...below.keys()].filter((c) => c >= column).sort((a, b) => a - b)) cells.push(merged(at).xml);
++      out.push(`<w:tr>${head ? "<w:trPr><w:tblHeader/></w:trPr>" : ""}${cells.join("")}</w:tr>`);
++    }
++    return (
++      `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map(border).join("")}</w:tblBorders>` +
++      `<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="${mar("top")}" w:type="dxa"/><w:left w:w="${mar("left")}" w:type="dxa"/><w:bottom w:w="${mar("bottom")}" w:type="dxa"/><w:right w:w="${mar("right")}" w:type="dxa"/></w:tblCellMar></w:tblPr>` +
++      `<w:tblGrid>${grid.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${out.join("")}</w:tbl>`
++    );
++  }
++
++  private async list(el: Element, level: number, ordered: boolean): Promise<string[]> {
++    const numbering: Numbering = { id: this.numberings.length + 1, ordered, start: ordered ? Math.max(1, (el as HTMLOListElement).start || 1) : 1 };
++    this.numberings.push(numbering);
++    const out: string[] = [];
++    for (const item of el.children) {
++      if (item.localName !== "li" || !this.shown(item)) continue;
++      const own: Node[] = [];
++      const nested: Element[] = [];
++      for (const node of item.childNodes) {
++        if (node.nodeType === 1 && /^(?:ul|ol)$/.test((node as Element).localName)) nested.push(node as Element);
++        else own.push(node);
++      }
++      out.push(await this.paragraph(item, own, `<w:numPr><w:ilvl w:val="${Math.min(level, 8)}"/><w:numId w:val="${numbering.id}"/></w:numPr>`));
++      for (const list of nested) out.push(...(await this.list(list, level + 1, list.localName === "ol")));
++    }
++    return out;
++  }
++
++  /** One paragraph, laid out as `holder` is: its alignment, heading level, lines and colour. */
++  private async paragraph(holder: Element, nodes: Node[], numbered = ""): Promise<string> {
++    const style = this.css(holder);
++    const heading = HEADING.exec(holder.localName);
++    const props: string[] = [];
++    if (heading) props.push(`<w:pStyle w:val="Heading${heading[1]}"/>`);
++    if (numbered) props.push(numbered);
++    // a cell's lines are the table's, and its paragraphs sit tight in it. A box with more in it
++    // than this paragraph keeps its lines to itself, or each of its paragraphs would get them.
++    const whole = nodes.length === holder.childNodes.length;
++    const lines = this.cells.has(holder) || !whole ? "" : ["top", "bottom"]
++      .map((side) => {
++        const width = Number.parseFloat(style.getPropertyValue(`border-${side}-width`));
++        const color = hex(style.getPropertyValue(`border-${side}-color`));
++        return width > 0 && color && style.getPropertyValue(`border-${side}-style`) !== "none" ? `<w:${side} w:val="single" w:sz="${Math.min(48, Math.round(width * 6))}" w:space="4" w:color="${color}"/>` : "";
++      })
++      .join("");
++    if (lines) props.push(`<w:pBdr>${lines}</w:pBdr>`);
++    if (this.depth > 0) props.push(`<w:spacing w:before="0" w:after="0"/>`);
++    const fill = holder.localName === "pre" || holder.localName === "blockquote" ? hex(style.backgroundColor) : undefined;
++    if (fill) props.push(`<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>`);
++    const align = { center: "center", right: "right", end: "right", justify: "both" }[style.textAlign];
++    if (align) props.push(`<w:jc w:val="${align}"/>`);
++    const runs: string[] = [];
++    for (const node of nodes) runs.push(...(await this.runs(node, holder.localName === "pre" || /pre/.test(style.whiteSpace))));
++    // the first and last spaces of a paragraph aren't shown in a page
++    return `<w:p>${props.length ? `<w:pPr>${props.join("")}</w:pPr>` : ""}${runs.join("")}</w:p>`;
++  }
++
++  // --- runs
++
++  private async runs(node: Node, keepSpaces: boolean): Promise<string[]> {
++    if (node.nodeType === 3) {
++      const parent = node.parentElement!;
++      let text = node.textContent ?? "";
++      if (!keepSpaces) text = text.replace(/\s+/g, " ");
++      if (!text || (!keepSpaces && !text.trim() && !node.previousSibling)) return [];
++      return [this.run(parent, text, keepSpaces)];
++    }
++    if (node.nodeType !== 1) return [];
++    const el = node as Element;
++    if (!this.shown(el)) return [];
++    if (el.localName === "br") return ["<w:r><w:br/></w:r>"];
++    if (el.localName === "img" || el.localName === "svg" || el.localName === "canvas") return [await this.picture(el)];
++    const inner: string[] = [];
++    for (const child of el.childNodes) inner.push(...(await this.runs(child, keepSpaces)));
++    const href = el.localName === "a" ? (el as HTMLAnchorElement).href : "";
++    if (/^(?:https?|mailto):/i.test(href)) {
++      let id = this.links.get(href);
++      if (!id) this.links.set(href, (id = this.rid()));
++      return [`<w:hyperlink r:id="${id}">${inner.join("")}</w:hyperlink>`];
++    }
++    return inner;
++  }
++
++  private run(el: Element, text: string, keepSpaces: boolean): string {
++    const style = this.css(el);
++    const props: string[] = [];
++    if (/^(?:ui-)?monospace|mono|courier|consolas/i.test(style.fontFamily)) props.push(`<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>`);
++    if (Number(style.fontWeight) >= 600 || style.fontWeight === "bold") props.push("<w:b/>");
++    if (style.fontStyle === "italic") props.push("<w:i/>");
++    if (/line-through/.test(style.textDecorationLine)) props.push("<w:strike/>");
++    const color = hex(style.color);
++    if (color && color !== this.body.color) props.push(`<w:color w:val="${color}"/>`);
++    const size = Number.parseFloat(style.fontSize);
++    if (size && Math.abs(size - this.body.size) > 0.5) props.push(`<w:sz w:val="${Math.round(size * 1.5)}"/>`);
++    if (/underline/.test(style.textDecorationLine) || el.closest("a")) props.push(`<w:u w:val="single"/>`);
++    const mark = hex(style.backgroundColor);
++    // a highlight, such as a pill or <mark>; a box's colour is the box's, not each word's
++    if (mark && mark !== "FFFFFF" && this.inline(el)) props.push(`<w:shd w:val="clear" w:color="auto" w:fill="${mark}"/>`);
++    const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
++    const parts = keepSpaces ? text.split("\n") : [text];
++    return parts.map((part, i) => `<w:r>${rPr}${i ? "<w:br/>" : ""}<w:t xml:space="preserve">${clean(part)}</w:t></w:r>`).join("");
++  }
++
++  // --- pictures
++
++  private async picture(el: Element): Promise<string> {
++    const box = el.getBoundingClientRect();
++    if (box.width < 1 || box.height < 1) return "";
++    const made = await this.bytesOf(el, box);
++    if (!made) return "";
++    const id = this.rid();
++    const n = ++this.drawings;
++    this.pictures.push({ id, file: `picture${n}.${made.ending}`, bytes: made.bytes });
++    let cx = Math.round(box.width * EMU_PER_PX);
++    let cy = Math.round(box.height * EMU_PER_PX);
++    if (cx > MOST_EMU) {
++      cy = Math.round((cy * MOST_EMU) / cx);
++      cx = MOST_EMU;
++    }
++    const alt = clean(el.getAttribute("alt") ?? el.getAttribute("aria-label") ?? "");
++    return (
++      `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}" descr="${alt}"/>` +
++      `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
++      `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="Picture ${n}"/><pic:cNvPicPr/></pic:nvPicPr>` +
++      `<pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
++    );
++  }
++
++  /** PNG and JPEG go in as they are; anything else, and every drawing, is drawn into a PNG. */
++  private async bytesOf(el: Element, box: DOMRect): Promise<{ bytes: Uint8Array; ending: string } | undefined> {
++    if (el.localName === "img") {
++      const src = (el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src;
++      const m = /^data:image\/(png|jpeg|jpg);base64,(.*)$/i.exec(src);
++      if (m) return { bytes: Uint8Array.from(atob(m[2]!), (c) => c.charCodeAt(0)), ending: m[1]!.toLowerCase() === "png" ? "png" : "jpeg" };
++      if (!/^data:image\//i.test(src)) return undefined; // a document loads nothing else
++      return this.drawn(src, box);
++    }
++    if (el.localName === "canvas") return this.fromCanvas((el as HTMLCanvasElement).toDataURL("image/png"));
++    const svg = el.cloneNode(true) as SVGSVGElement;
++    svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
++    svg.setAttribute("width", String(box.width));
++    svg.setAttribute("height", String(box.height));
++    // the page's colour for currentColor, and its font
++    const style = this.css(el);
++    svg.style.color = style.color;
++    svg.style.fontFamily = style.fontFamily;
++    return this.drawn(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`, box);
++  }
++
++  private async drawn(src: string, box: DOMRect) {
++    const image = new Image();
++    image.src = src;
++    await image.decode().catch(() => undefined);
++    if (!image.naturalWidth && !image.width) return undefined;
++    const scale = 2; // sharp in print
++    const canvas = document.createElement("canvas");
++    canvas.width = Math.max(1, Math.round(box.width * scale));
++    canvas.height = Math.max(1, Math.round(box.height * scale));
++    canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
++    return this.fromCanvas(canvas.toDataURL("image/png"));
++  }
++  private fromCanvas(url: string) {
++    const data = url.slice(url.indexOf(",") + 1);
++    return data ? { bytes: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), ending: "png" } : undefined;
++  }
++}
++
++const NS =
++  'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
++  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
++  'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
++
++function styles(body: Writer["body"], headings: { color?: string }[]): string {
++  const size = Math.round(body.size * 0.75 * 2);
++  const heading = (level: number) => {
++    const color = headings[level - 1]?.color;
++    return (
++      `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>` +
++      `<w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="${level <= 2 ? 320 : 200}" w:after="100"/><w:outlineLvl w:val="${level - 1}"/></w:pPr>` +
++      `<w:rPr><w:b/>${color ? `<w:color w:val="${color}"/>` : ""}<w:sz w:val="${[40, 32, 28, 26, 24, 22][level - 1]}"/></w:rPr></w:style>`
++    );
++  };
++  return (
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${NS}>` +
++    `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${clean(body.font)}" w:hAnsi="${clean(body.font)}" w:eastAsia="${clean(body.font)}" w:cs="${clean(body.font)}"/>${body.color ? `<w:color w:val="${body.color}"/>` : ""}<w:sz w:val="${size}"/><w:szCs w:val="${size}"/><w:lang w:val="en-IN"/></w:rPr></w:rPrDefault>` +
++    `<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
++    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>` +
++    [1, 2, 3, 4, 5, 6].map(heading).join("") +
++    `<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>` +
++    `<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>` +
++    "</w:styles>"
++  );
++}
++
++function numbering(lists: Numbering[]): string {
++  const bullets = ["•", "◦", "▪"];
++  const levels = (ordered: boolean) =>
++    Array.from({ length: 9 }, (_, i) => {
++      const indent = 720 + i * 360;
++      return ordered
++        ? `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${["decimal", "lowerLetter", "lowerRoman"][i % 3]}"/><w:lvlText w:val="%${i + 1}."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${indent}" w:hanging="360"/></w:pPr></w:lvl>`
++        : `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="${bullets[i % 3]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${indent}" w:hanging="360"/></w:pPr></w:lvl>`;
++    }).join("");
++  // each list is its own numbering, so a numbered one starts again at 1
++  return (
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${NS}>` +
++    `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>${levels(false)}</w:abstractNum>` +
++    `<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>${levels(true)}</w:abstractNum>` +
++    lists.map((l) => `<w:num w:numId="${l.id}"><w:abstractNumId w:val="${l.ordered ? 1 : 0}"/>${l.ordered ? `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="${l.start}"/></w:lvlOverride>` : ""}</w:num>`).join("") +
++    "</w:numbering>"
++  );
++}
++
++export async function docx(name: string, page: Document): Promise<Blob> {
++  const writer = new Writer(page);
++  const blocks = await writer.blocks(page.body);
++  const view = page.defaultView!;
++  const headings = [1, 2, 3, 4, 5, 6].map((n) => {
++    const first = page.body.querySelector(`h${n}`);
++    return { color: first ? hex(view.getComputedStyle(first).color) : undefined };
++  });
++  const main =
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${blocks.join("") || "<w:p/>"}` +
++    `<w:sectPr><w:pgSz w:w="${A4.width}" w:h="${A4.height}"/><w:pgMar w:top="${A4.margin}" w:right="${A4.margin}" w:bottom="${A4.margin}" w:left="${A4.margin}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
++  const zip = new JSZip();
++  const media = writer.media();
++  zip.file(
++    "[Content_Types].xml",
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
++      `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
++      `<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>` +
++      `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
++      `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
++      `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>` +
++      `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`,
++  );
++  zip.file(
++    "_rels/.rels",
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
++      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
++      `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`,
++  );
++  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
++  zip.file(
++    "docProps/core.xml",
++    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
++      `<dc:title>${clean(name)}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`,
++  );
++  zip.file("word/document.xml", main);
++  zip.file("word/styles.xml", styles(writer.body, headings));
++  zip.file("word/numbering.xml", numbering(writer.numberings));
++  zip.file("word/_rels/document.xml.rels", writer.relations());
++  for (const picture of media) zip.file(`word/media/${picture.file}`, picture.bytes);
++  return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", compression: "DEFLATE" });
++}
+diff --git a/apps/documents/src/files.ts b/apps/documents/src/files.ts
+index cf0ee4b..506e431 100644
+--- a/apps/documents/src/files.ts
++++ b/apps/documents/src/files.ts
+@@ -46,12 +46,16 @@ ${plays ? `<script nonce="${nonce}">${PLAYER}</script>\n` : ""}</html>
+ `;
+   });
+ 
+-export type FileType = "pptx" | "pdf" | "html";
++export type FileType = "pptx" | "docx" | "pdf" | "html";
+ 
+ /** `print` turns a file of ours into a PDF. */
+ export async function makeFile(type: FileType, name: string, source: Source, print: (html: string) => Promise<Blob>): Promise<Blob> {
+   if (type === "html") return new Blob([await file(name, source, true)], { type: "text/html" });
+   if (type === "pdf") return print(await file(name, source, false));
++  if (type === "docx") {
++    const { docx } = await import("./docx.ts");
++    return unseen(source, (page) => docx(name, page));
++  }
+   const { pptx } = await import("./pptx.ts");
+   return unseen(source, (page) => pptx(name, page));
+ }
+diff --git a/apps/documents/src/main.tsx b/apps/documents/src/main.tsx
+index 5d9fbdf..58281f9 100644
+--- a/apps/documents/src/main.tsx
++++ b/apps/documents/src/main.tsx
+@@ -155,6 +155,7 @@ function useDocument(id: string, editor: RefObject<Editor | undefined>) {
+ 
+ const FILES: [FileType, string, string][] = [
+   ["pptx", "PowerPoint", ".pptx"],
++  ["docx", "Word", ".docx"],
+   ["pdf", "PDF", ".pdf"],
+   ["html", "HTML", ".html"],
+ ];
+@@ -292,7 +293,7 @@ function Viewer({ id, dark, sidebar, onSidebar, onRenamed, onClose }: { id: stri
+         )}
+         <History at={`documents/${id}`} />
+         <Menu label="Download" icon={making ? <LoaderCircleIcon className="turning" /> : <DownloadIcon />} open={menu} onOpen={() => it && !making && setMenu(true)} onClose={() => setMenu(false)}>
+-          {FILES.filter(([type]) => type !== "pptx" || kind === "presentation").map((file) => (
++          {FILES.filter(([type]) => (type === "pptx" ? kind === "presentation" : type === "docx" ? kind === "page" : true)).map((file) => (
+             <button key={file[0]} type="button" onClick={() => void download(file)}>
+               <span>{file[1]}</span>
+               <small>{file[2]}</small>
+diff --git a/apps/extension/public/manifest.json b/apps/extension/public/manifest.json
+index bb30095..7592223 100644
+--- a/apps/extension/public/manifest.json
++++ b/apps/extension/public/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "manifest_version": 3,
+   "name": "Eve Chat",
+-  "version": "0.4.0",
++  "version": "0.5.1",
+   "description": "Eve Chat in the side panel, and the tools its browser agent uses on your tabs.",
+   "minimum_chrome_version": "121",
+   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8JNLs0rQjJYpoNczMhHspk8A1LrfaXpfHRNJCkz89H7AVEh8z2IIx1bM2ECwrFvc4INTCasVMkVogX7MGduQFztG0OxYPKgoDBiw1Z0NbakUq6sPSkCulNHrbwGUEBeB4AKB6AWZTgToyKSDVsVLhWWFUIcA2IQgWbUcVSFTdzRIEU5/oS2uXhLH77zKy3psBaKfdoDsQYnAu8jCEHBKTtysIP/0jHHxyLfF50UAIP6fBbRMIHAx2sGLWYU6KgXE5KFf3Iq2BCN3vM5U0BaKCyLQVeB41LwZMBnqHvXUW5bLT2Xve9AriGfE1MIV5c74KPUpfjYqRYnM1MZGHAnCkQIDAQAB",
+diff --git a/apps/extension/src/injected.ts b/apps/extension/src/injected.ts
+index cc8edfb..eb0dfce 100644
+--- a/apps/extension/src/injected.ts
++++ b/apps/extension/src/injected.ts
+@@ -413,3 +413,53 @@ export async function runInPage(code: string): Promise<{ ok: boolean; value: str
+     return { ok: false, value: error instanceof Error ? `${error.name}: ${error.message}` : String(error) };
+   }
+ }
++
++export interface PagePicture {
++  src: string;
++  alt: string;
++  width: number;
++  height: number;
++}
++
++/**
++ * The pictures on the page, largest first: images as the page shows them, big background pictures,
++ * and the picture the page names for sharing. Tiny ones (icons, trackers) are left out.
++ */
++export function picturesInPage(): PagePicture[] {
++  const found = new Map<string, PagePicture>();
++  const add = (src: string | null | undefined, alt: string, width: number, height: number) => {
++    if (!src || !/^https?:/i.test(src)) return;
++    let href: string;
++    try {
++      href = new URL(src, document.baseURI).href;
++    } catch {
++      return;
++    }
++    const known = found.get(href);
++    if (!known || known.width * known.height < width * height) found.set(href, { src: href, alt: alt.replace(/\s+/g, " ").trim().slice(0, 120), width, height });
++  };
++  for (const img of Array.from(document.images)) {
++    const width = img.naturalWidth || img.width;
++    const height = img.naturalHeight || img.height;
++    if (width * height < 48 * 48) continue;
++    const alt = img.alt || img.title || "";
++    add(img.currentSrc || img.src, alt, width, height);
++    // the largest size the page offers, such as a shop's 1100 px one beside the 500 px it shows
++    const offered = (img.srcset || "").split(/,\s+/).map((part) => {
++      const [address, size = ""] = part.trim().split(/\s+/);
++      return { address, w: size.endsWith("w") ? Number.parseInt(size, 10) : 0 };
++    });
++    const largest = offered.reduce((best, o) => (o.w > best.w ? o : best), { address: "", w: 0 });
++    if (largest.address && largest.w > width) add(largest.address, alt, largest.w, Math.round((largest.w * height) / width));
++  }
++  for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *")).slice(0, 5000)) {
++    const box = el.getBoundingClientRect();
++    if (box.width < 120 || box.height < 120) continue;
++    const background = getComputedStyle(el).backgroundImage;
++    const url = /url\(["']?([^"')]+)["']?\)/.exec(background)?.[1];
++    if (url) add(url, el.getAttribute("aria-label") || el.title || "", Math.round(box.width), Math.round(box.height));
++  }
++  const shared = document.querySelector<HTMLMetaElement>('meta[property="og:image"], meta[name="twitter:image"]');
++  if (shared) add(shared.content, `${document.title} (the page's sharing picture)`, 0, 0);
++  return [...found.values()].sort((a, b) => b.width * b.height - a.width * a.height).slice(0, 60);
++}
+diff --git a/apps/extension/src/protocol.ts b/apps/extension/src/protocol.ts
+index 2d96c8c..de3763b 100644
+--- a/apps/extension/src/protocol.ts
++++ b/apps/extension/src/protocol.ts
+@@ -46,6 +46,8 @@ export interface Reply {
+   refs?: Record<number, string>;
+   /** a JPEG, in base64 */
+   image?: string;
++  /** copy_picture's picture, as a data: address, for a document; the model never gets it */
++  picture?: { data: string; width: number; height: number };
+ }
+ 
+ export type Response = { hello: string } | { id: number; reply: Reply } | { id: number; error: string };
+diff --git a/apps/extension/src/tools.ts b/apps/extension/src/tools.ts
+index fe0ea3f..6a2fa21 100644
+--- a/apps/extension/src/tools.ts
++++ b/apps/extension/src/tools.ts
+@@ -1,4 +1,4 @@
+-import { type ActOptions, actOnPage, type PageElement, readLinks, readTable, runInPage, sendsInPage, snapshotPage, waitInPage } from "./injected";
++import { type ActOptions, actOnPage, type PageElement, picturesInPage, readLinks, readTable, runInPage, sendsInPage, snapshotPage, waitInPage } from "./injected";
+ import { siteOf } from "../../workbook/shared/guard";
+ import { ourAddress } from "../../workbook/shared/hosts";
+ import { type Params, type Place, type Reply, type Servers, WINDCHILL_READ_ONLY } from "./protocol";
+@@ -316,6 +316,25 @@ const TOOLS: Record<string, Tool> = {
+     }
+   },
+ 
++  /** Without url, the page's pictures; with one, that picture, ready to be kept with a document. */
++  copy_picture: async ({ url }, ctx) => {
++    const tab = await ctx.tab();
++    if (restricted(tab.url ?? "")) throw new Error("Chrome keeps extensions out of this page.");
++    const pictures = (await inPage(tab.id, picturesInPage, [])) ?? [];
++    if (!url) {
++      if (!pictures.length) return { text: `There are no pictures on ${describe(tab)}. Pictures that load as you scroll appear after scrolling to them.`, summary: "Found no pictures", tab: tab.id };
++      const lines = pictures.map((p, i) => `${i + 1}. ${p.width && p.height ? `${p.width}×${p.height}` : "size unknown"}${p.alt ? ` “${p.alt}”` : ""} — ${p.src}`);
++      return { text: `Pictures on ${describe(tab)}, largest first:\n${lines.join("\n")}`, summary: `Found ${pictures.length} picture${pictures.length === 1 ? "" : "s"}`, tab: tab.id };
++    }
++    // exactly one the page lists: a page, or a model it misled, can't make the extension fetch an
++    // address of its own, such as one with chat text in its query
++    const wanted = normal(String(url));
++    const picture = pictures.find((p) => p.src === wanted);
++    if (!wanted || !picture) throw new Error("That picture isn't on this page. Copy its address exactly from the list: call copy_picture without url to see it.");
++    const got = await copied(picture.src);
++    return { text: `Copied the picture (${got.width}×${got.height} px) from ${siteOf(tab.url)}.`, summary: `Copied a picture from ${nameOf(tab)}`, tab: tab.id, picture: got };
++  },
++
+   extract_table: async ({ selector, index = 0, max_rows = 200 }, ctx) => {
+     const { id } = await ctx.tab();
+     const result = await inPage(id, readTable, [selector || null, index, max_rows]);
+@@ -356,6 +375,56 @@ const TOOLS: Record<string, Tool> = {
+   },
+ };
+ 
++/** An address as the page's list writes it. */
++const normal = (src: string) => {
++  try {
++    return new URL(src).href;
++  } catch {
++    return "";
++  }
++};
++
++const MOST_PICTURE_BYTES = 25 * 1024 * 1024;
++const MOST_SIDE = 1600;
++
++/**
++ * Fetches a picture as the user's browser would show it, then draws it again at most 1600 px on its
++ * longest side. Drawing it again keeps only the pixels: an SVG's scripts or a file's other parts stay behind.
++ */
++async function copied(url: string): Promise<NonNullable<Reply["picture"]>> {
++  const res = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(20_000) }).catch((error: Error) => {
++    throw new Error(`The picture didn't load: ${error.message}`);
++  });
++  if (!res.ok) throw new Error(`The picture didn't load: ${res.status} ${res.statusText}`);
++  const type = res.headers.get("content-type") ?? "";
++  if (/svg/i.test(type)) throw new Error("That picture is an SVG drawing, which can't be copied. Draw a similar <svg> yourself, or pick another picture.");
++  if (type && !type.startsWith("image/")) throw new Error(`That address isn't a picture but ${type.split(";")[0]}.`);
++  const blob = await res.blob();
++  if (blob.size > MOST_PICTURE_BYTES) throw new Error("That picture is larger than 25 MB.");
++  const bitmap = await createImageBitmap(blob).catch(() => {
++    throw new Error("Chrome can't read that picture.");
++  });
++  const scale = Math.min(1, MOST_SIDE / Math.max(bitmap.width, bitmap.height));
++  const width = Math.max(1, Math.round(bitmap.width * scale));
++  const height = Math.max(1, Math.round(bitmap.height * scale));
++  const canvas = new OffscreenCanvas(width, height);
++  const context = canvas.getContext("2d")!;
++  // a photo becomes a JPEG; what can be see-through stays a PNG
++  const clear = /png|gif|webp|avif/i.test(type);
++  if (!clear) {
++    context.fillStyle = "#fff";
++    context.fillRect(0, 0, width, height);
++  }
++  context.drawImage(bitmap, 0, 0, width, height);
++  bitmap.close();
++  let out = await canvas.convertToBlob({ type: clear ? "image/png" : "image/jpeg", quality: 0.86 });
++  if (clear && out.size > 3 * 1024 * 1024) out = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
++  const bytes = new Uint8Array(await out.arrayBuffer());
++  let binary = "";
++  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
++  return { data: `data:${out.type};base64,${btoa(binary)}`, width, height };
++}
++
+ export async function run(name: string, params: Params, home: Home): Promise<Reply> {
+   const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
+   if (!tool) throw new Error(`The Eve Chat extension has no tool "${name}". Reload it on chrome://extensions.`);
+diff --git a/apps/web/src/browser/calls.ts b/apps/web/src/browser/calls.ts
+index b993f42..0111cf7 100644
+--- a/apps/web/src/browser/calls.ts
++++ b/apps/web/src/browser/calls.ts
+@@ -33,6 +33,8 @@ export function describeCall(name: string, args: Record<string, unknown>, refs:
+       return args.text || args.selector ? `Wait for ${quote(args.text ?? args.selector)}` : "Wait";
+     case "screenshot":
+       return "Take a screenshot";
++    case "copy_picture":
++      return args.url ? `Copy a picture into ${args.document ?? "a document"}` : "List the pictures on the page";
+     case "update_plan":
+       return "Update plan";
+     case "load_skill":
+diff --git a/apps/web/src/browser/gate.ts b/apps/web/src/browser/gate.ts
+index 897a2a8..b20284f 100644
+--- a/apps/web/src/browser/gate.ts
++++ b/apps/web/src/browser/gate.ts
+@@ -24,7 +24,7 @@ export const ALL_TABS = "(your open tabs)";
+ export const nothing = (): Grants => ({ typed: [], read: [], act: [] });
+ 
+ /** They only look, but a tab can be your mail. */
+-const READING = new Set(["read_page", "screenshot", "extract_table", "extract_links", "scroll", "hover", "wait_for", "switch_tab"]);
++const READING = new Set(["read_page", "copy_picture", "screenshot", "extract_table", "extract_links", "scroll", "hover", "wait_for", "switch_tab"]);
+ const ACTING = new Set(["close_tab", "click", "type_text", "select_option", "set_checked", "press_key"]);
+ 
+ /** Calls that happen in a tab, so it matters which site that shows. */
+diff --git a/apps/web/src/browser/session.ts b/apps/web/src/browser/session.ts
+index a00ff3e..c8842f0 100644
+--- a/apps/web/src/browser/session.ts
++++ b/apps/web/src/browser/session.ts
+@@ -48,6 +48,15 @@ function tabLine(text: string, site: string | undefined) {
+ /** What a model still has room for, in characters: about four to a token, a quarter left free. */
+ const room = (model: Model) => model.contextTokens * 3;
+ 
++/**
++ * How a connection that broke reads, with no status: Chrome's "network error" for a stream cut short
++ * (ERR_INCOMPLETE_CHUNKED_ENCODING), "Failed to fetch", the OpenAI SDK's "Connection error.", undici's
++ * "terminated". Not an answer the server gave, which asking again wouldn't change.
++ */
++const CUT = /network ?error|failed to fetch|load failed|connection error|terminated|socket hang up|ECONNRESET|other side closed|premature close/i;
++/** Tries after a break, waiting 1, 2 and 4 seconds. */
++const BREAKS = 3;
++
+ /**
+  * One chat with the browser agent, or its part of a chat that Eve answers in too. pi's loop runs in this page: it calls the model through the
+  * agent server (which holds the gateway key) and the tools through the extension. It goes on while
+@@ -236,11 +245,11 @@ export class BrowserSession {
+     try {
+       if (!agent) throw new Error("The list of models didn't load. Is the agent server running?");
+       if (!this.stopped) await agent.prompt(message);
+-      for (let i = 0; i < 2 && !this.stopped && this.refused(agent); i++) await agent.continue();
++      await this.recovered(agent);
+       // sent in the last moment of the reply, after pi's last look
+       while (!this.stopped && agent.hasQueuedMessages()) {
+         await agent.continue();
+-        if (this.refused(agent)) await agent.continue();
++        await this.recovered(agent);
+       }
+     } catch (e) {
+       this.error = e instanceof Error ? e.message : String(e);
+@@ -270,13 +279,44 @@ export class BrowserSession {
+     this.next();
+   }
+ 
+-  /** A request that was too long is taken back, and goes out again after a summary. */
++  /**
++   * A step that failed in a way worth another go is taken back and asked again: a request that was
++   * too long (after a summary), and a reply whose stream broke off on the way. pi retries only a
++   * request that fails before its answer starts; a cut in the middle (a proxy, the gateway or the
++   * model's server dropping the connection) would otherwise end the whole turn. No tool has run for
++   * a step that failed, so asking again repeats nothing.
++   */
++  private async recovered(agent: Agent) {
++    let refusals = 0;
++    let breaks = 0;
++    while (!this.stopped) {
++      if (refusals < 2 && this.refused(agent)) refusals++;
++      else if (breaks < BREAKS && this.brokeOff(agent)) {
++        await new Promise((done) => setTimeout(done, 1000 * 2 ** breaks++));
++        if (this.stopped) return;
++      } else return;
++      await agent.continue();
++    }
++  }
++
+   private refused(agent: Agent): boolean {
+     const last = agent.state.messages.at(-1);
+     if (last?.role !== "assistant" || last.stopReason !== "error" || !isContextOverflow(last)) return false;
++    this.takeBack(agent, last);
++    return (this.tooLong = true);
++  }
++
++  private brokeOff(agent: Agent): boolean {
++    const last = agent.state.messages.at(-1);
++    if (last?.role !== "assistant" || last.stopReason !== "error" || !CUT.test(last.errorMessage ?? "")) return false;
++    console.warn(`[browser agent] the reply broke off (${last.errorMessage}); asking again`);
++    this.takeBack(agent, last);
++    return true;
++  }
++
++  private takeBack(agent: Agent, last: AgentMessage) {
+     agent.state.messages = agent.state.messages.slice(0, -1);
+     if (this.log.at(-1)?.message === last) this.log = this.log.slice(0, -1);
+-    return (this.tooLong = true);
+   }
+ 
+   /** Before each request: sums the chat up when it is about to outgrow the model. */
+diff --git a/apps/web/src/browser/tools.ts b/apps/web/src/browser/tools.ts
+index b310421..de71139 100644
+--- a/apps/web/src/browser/tools.ts
++++ b/apps/web/src/browser/tools.ts
+@@ -107,6 +107,36 @@ const WINDCHILL = [
+ 
+ const SCREENSHOT = define("screenshot", "See what the visible part of a tab looks like. The tab comes to the front for a moment. Use read_page for text and refs.", { tab_id });
+ 
++const COPY_PICTURE = define(
++  "copy_picture",
++  "Put a picture from a web page into a document. A document loads nothing from the web, so a picture's web address never shows there. " +
++    "First call this without url: it lists the page's pictures, largest first. Then call it with the url of one of them and the document: " +
++    "the picture is kept with that document, and you get an address picture:… to use as <img src=\"picture:…\" alt=\"…\">, sized with width or CSS. " +
++    "Only pictures on the page can be copied.",
++  {
++    url: { type: "string", description: "A picture's address from the list. Leave it out to list them." },
++    document: { type: "string", description: "The document to keep it with, by id or name. Needed with url." },
++    tab_id,
++  },
++);
++
++/** Keeps a picture with a document; the name goes into <img src="picture:…">. */
++async function keepPicture(document: string, data: string, signal?: AbortSignal): Promise<{ name: string; document: { id: string; name: string } }> {
++  const res = await fetch(`${DOCUMENTS_URL}/api/documents/${encodeURIComponent(document)}/pictures`, {
++    method: "POST",
++    credentials: "include",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify({ data }),
++    signal: signal ?? null,
++  }).catch((error: unknown) => {
++    if (signal?.aborted) throw error;
++    throw new Error("The documents server isn't running. Ask the user to stop Eve Chat and start it again (pnpm start).");
++  });
++  const body = (await res.json()) as { name: string; document: { id: string; name: string } } | { error: string };
++  if ("error" in body) throw new Error(body.error);
++  return body;
++}
++
+ /** Tools that stay hidden until the model has read how to use them. */
+ const SKILL_TOOLS = [
+   define("extract_table", "Read an HTML table as a Markdown table.", {
+@@ -287,6 +317,22 @@ export function toolsFor(box: Toolbox, loaded: Set<string>): AgentTool[] {
+   const unlocked = new Set(SKILLS.flatMap((skill) => (loaded.has(skill.name) ? skill.tools : [])));
+   return [
+     ...[...WINDCHILL, ...TABS, ...PAGE, ...(box.sees() ? [SCREENSHOT] : []), ...SKILL_TOOLS.filter((t) => unlocked.has(t.name))].map(remote),
++    {
++      ...COPY_PICTURE,
++      label: COPY_PICTURE.name,
++      execute: async (_id, params, signal) => {
++        const { url, document, tab_id } = params as { url?: string; document?: string; tab_id?: number };
++        if (url && !document?.trim()) throw new Error("Say which document to keep the picture with: give document, by id or name.");
++        const reply = await box.call(COPY_PICTURE.name, { ...(url && { url }), ...(tab_id !== undefined && { tab_id }) }, signal);
++        if (!url || !reply.picture) return marked("a web page", reply.text, reply.summary);
++        const kept = await keepPicture(document!.trim(), reply.picture.data, signal);
++        const { width, height } = reply.picture;
++        return answer(
++          `${reply.text} It is kept with the document ${kept.document.name} (${kept.document.id}) as picture:${kept.name}. Put it in with edit_document: <img src="picture:${kept.name}" alt="…">. It is ${width}×${height} px; give it a width that fits, such as width="${Math.min(width, 480)}".`,
++          `Copied a picture into ${kept.document.name}`,
++        );
++      },
++    },
+     ...workbookTools(box),
+     ...documentTools(box),
+     ...drawingTools(box),
+diff --git a/turbo.json b/turbo.json
+index d56b22e..f0c598a 100644
+--- a/turbo.json
++++ b/turbo.json
+@@ -3,6 +3,11 @@
+   "globalPassThroughEnv": ["LLM_GATEWAY_*", "EVE_*", "PORT"],
+   "tasks": {
+     "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".output/**"] },
++    "@eve-chat/web#build": {
++      "dependsOn": ["^build"],
++      "outputs": ["dist/**"],
++      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/extension/public/manifest.json", "$TURBO_ROOT$/apps/extension/src/protocol.ts"]
++    },
+     "typecheck": {},
+     "dev": { "cache": false, "persistent": true, "dependsOn": ["@eve-chat/extension#build"] },
+     "start": { "cache": false, "persistent": true, "dependsOn": ["@eve-chat/extension#build"] }
+-- 
+2.56.0.windows.4
+
